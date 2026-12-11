@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, getToken, setToken } from "./api";
 import Navbar from "./components/Navbar";
-import BookingPanel from "./components/BookingPanel";
-import CopilotChat from "./components/CopilotChat";
+import AuthPages from "./components/AuthPages";
+import OrganizerDashboard from "./components/OrganizerDashboard";
+import CustomerDashboard from "./components/CustomerDashboard";
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -88,11 +89,11 @@ export default function App() {
     }
   };
 
-  const handleSignup = async (email, password, role) => {
+  const handleSignup = async (fullName, email, password, role) => {
     try {
       await api("/auth/signup", {
         method: "POST",
-        json: { email, full_name: email.split("@")[0] || "User", password, role },
+        json: { email, full_name: fullName || email.split("@")[0], password, role },
       });
       notify("Account created. Logging in...");
       await handleLogin(email, password);
@@ -111,35 +112,7 @@ export default function App() {
     setHoldSecondsLeft(0);
   };
 
-  const handleSeedDemo = async () => {
-    try {
-      const venue = await api("/venues", {
-        method: "POST",
-        json: { name: "Grand IMAX", city: "Hyderabad", address: "100 Jubilee Hills", capacity: 120 },
-      });
-      const startsAt = new Date(Date.now() + 86400000 * 2).toISOString();
-      await api("/events", {
-        method: "POST",
-        json: {
-          title: "Interstellar IMAX",
-          description: "70mm Screening",
-          category: "movie",
-          starts_at: startsAt,
-          base_price: 20,
-          venue_id: venue.id,
-          rows: 3,
-          seats_per_row: 5,
-        },
-      });
-      notify("Demo event created!");
-      await loadEvents();
-    } catch (err) {
-      notify(err.message);
-    }
-  };
-
   const handleSelectEvent = async (ev) => {
-    if (!user) return notify("Please log in to view seats.");
     setSelectedEvent(ev);
     setHeldSeat(null);
     setHoldSecondsLeft(0);
@@ -186,7 +159,6 @@ export default function App() {
   };
 
   const handleSendMessage = async (text) => {
-    if (!user) return notify("Please log in to use the AI Copilot.");
     setMessages((prev) => [...prev, { role: "user", text }]);
     try {
       const res = await api("/ai/chat", {
@@ -225,31 +197,31 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      <Navbar user={user} onLogin={handleLogin} onSignup={handleSignup} onLogout={handleLogout} />
+      <Navbar user={user} onLogout={handleLogout} />
 
-      <main className="mx-auto grid max-w-7xl grid-cols-1 gap-6 p-6 lg:grid-cols-[1.3fr_1fr]">
-        <BookingPanel
-          user={user}
+      {!user ? (
+        <AuthPages onLogin={handleLogin} onSignup={handleSignup} />
+      ) : user.role === "organiser" ? (
+        <OrganizerDashboard notify={notify} />
+      ) : (
+        <CustomerDashboard
           events={events}
           selectedEvent={selectedEvent}
           seats={seats}
           heldSeat={heldSeat}
           holdSecondsLeft={holdSecondsLeft}
           bookings={bookings}
+          messages={messages}
+          pendingApprovalId={pendingApprovalId}
           onRefresh={loadEvents}
-          onSeedDemo={handleSeedDemo}
           onSelectEvent={handleSelectEvent}
           onHoldSeat={handleHoldSeat}
           onCheckout={handleCheckout}
           onCancelBooking={handleCancelBooking}
-        />
-        <CopilotChat
-          messages={messages}
-          pendingApprovalId={pendingApprovalId}
           onSendMessage={handleSendMessage}
           onApproveRefund={handleApproveRefund}
         />
-      </main>
+      )}
 
       {toast && (
         <div className="fixed bottom-5 right-5 rounded-lg border border-amber-500 bg-zinc-900 px-4 py-2.5 text-sm text-zinc-100 shadow-lg">

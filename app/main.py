@@ -3,6 +3,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from app.config import get_settings
 from app.database import Base, engine
@@ -13,13 +14,24 @@ from app.services.redis_client import check_rate_limit
 setup_logging()
 settings = get_settings()
 logger = get_logger("seatsync.app")
-Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
     title="SeatSync Booking API",
     version="1.0.0",
     description="Double-booking-proof event and movie ticket-booking backend.",
 )
+
+
+@app.on_event("startup")
+def on_startup():
+    Base.metadata.create_all(bind=engine)
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "ALTER TABLE events ADD COLUMN IF NOT EXISTS bookings_closed BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+            )
 
 app.add_middleware(
     CORSMiddleware,

@@ -47,6 +47,13 @@ class VenueOut(BaseModel):
     created_at: datetime
 
 
+class SeatCategoryConfig(BaseModel):
+    name: str = Field(min_length=1, max_length=50)
+    rows: int = Field(ge=1, le=26)
+    seats_per_row: int = Field(ge=1, le=50)
+    price: float = Field(gt=0)
+
+
 class EventCreate(BaseModel):
     title: str = Field(min_length=2, max_length=255)
     description: str = ""
@@ -56,6 +63,7 @@ class EventCreate(BaseModel):
     venue_id: int
     rows: int = Field(default=3, ge=1, le=26)
     seats_per_row: int = Field(default=5, ge=1, le=50)
+    categories: list[SeatCategoryConfig] | None = None
 
 
 class EventOut(BaseModel):
@@ -68,6 +76,7 @@ class EventOut(BaseModel):
     base_price: float
     venue_id: int
     organiser_id: int
+    bookings_closed: bool = False
     created_at: datetime
 
 
@@ -106,6 +115,23 @@ class BookingOut(BaseModel):
     idempotency_key: str
     payment_reference: str
     created_at: datetime
+
+
+class OrganiserBookingOut(BaseModel):
+    booking_id: int
+    customer_name: str
+    customer_email: str
+    seat_id: int
+    seat_label: str
+    section: str
+    amount_paid: float
+    status: BookingStatus
+    created_at: datetime
+
+
+class OrganiserBookRequest(BaseModel):
+    seat_id: int
+    customer_email: EmailStr
 
 
 class OrganiserSalesOut(BaseModel):

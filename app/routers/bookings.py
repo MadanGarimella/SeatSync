@@ -4,9 +4,9 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.logging_config import get_logger
-from app.models import Booking, BookingStatus, Seat, SeatStatus, User
-from app.schemas.schemas import BookingOut, CheckoutRequest, SeatHoldOut
-from app.services.auth import get_current_user
+from app.models import Booking, BookingStatus, Event, Seat, SeatStatus, User
+from app.schemas.schemas import BookingOut, CheckoutRequest, OrganiserBookRequest, SeatHoldOut
+from app.services.auth import get_current_user, require_organiser
 from app.services.payment import PaymentError, process_payment
 from app.services.redis_client import acquire_seat_hold, get_seat_holder, release_seat_hold
 
@@ -23,6 +23,9 @@ def hold_seat(
     seat = db.get(Seat, seat_id)
     if not seat:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Seat not found")
+    event = db.get(Event, seat.event_id)
+    if event and event.bookings_closed:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Bookings are closed for this event")
     if seat.status == SeatStatus.BOOKED:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Seat is already booked")
 
@@ -59,6 +62,9 @@ async def checkout(
     seat = db.scalar(select(Seat).where(Seat.id == payload.seat_id).with_for_update())
     if not seat:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Seat not found")
+    event = db.get(Event, seat.event_id)
+    if event and event.bookings_closed:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Bookings are closed for this event")
     if seat.status == SeatStatus.BOOKED:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Seat is already booked")
 
@@ -99,7 +105,9 @@ def cancel_booking(
     booking = db.get(Booking, booking_id)
     if not booking:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
-    if booking.user_id != current_user.id:
+    event = db.get(Event, booking.event_id)
+    is_organiser = event is not None and event.organiser_id == current_user.id
+    if booking.user_id != current_user.id and not is_organiser:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your booking")
     if booking.status == BookingStatus.CANCELLED:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Booking already cancelled")
@@ -111,6 +119,44 @@ def cancel_booking(
     db.commit()
     db.refresh(booking)
     logger.info("booking_cancelled", booking_id=booking.id, seat_id=booking.seat_id, user_id=current_user.id)
+    return booking
+
+
+@router.post("/organiser-book", response_model=BookingOut, status_code=status.HTTP_201_CREATED)
+def organiser_book_for_customer(
+    payload: OrganiserBookRequest,
+    db: Session = Depends(get_db),
+    organiser: User = Depends(require_organiser),
+):
+    seat = db.scalar(select(Seat).where(Seat.id == payload.seat_id).with_for_update())
+    if not seat:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Seat not found")
+    event = db.get(Event, seat.event_id)
+    if not event or event.organiser_id != organiser.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your event")
+    if event.bookings_closed:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Bookings are closed for this event")
+    if seat.status == SeatStatus.BOOKED:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Seat is already booked")
+
+    customer = db.scalar(select(User).where(User.email == payload.customer_email))
+    if not customer:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer email not found")
+
+    seat.status = SeatStatus.BOOKED
+    booking = Booking(
+        user_id=customer.id,
+        event_id=seat.event_id,
+        seat_id=seat.id,
+        status=BookingStatus.CONFIRMED,
+        amount_paid=float(seat.price),
+        idempotency_key=f"org-{organiser.id}-{seat.id}-{customer.id}",
+        payment_reference=f"org_desk_{seat.id}",
+    )
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+    release_seat_hold(seat.event_id, seat.id)
     return booking
 
 
